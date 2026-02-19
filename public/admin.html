@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>管理后台</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen">
+  <div id="loginPage" class="min-h-screen flex items-center justify-center">
+    <div class="bg-white p-8 rounded-lg shadow-md w-full max-w-md">
+      <h1 class="text-2xl font-bold mb-6">管理员登录</h1>
+      <form id="adminLoginForm" class="space-y-4">
+        <input 
+          type="password" 
+          id="adminPassword" 
+          placeholder="管理员密码"
+          class="w-full px-3 py-2 border rounded"
+          required
+        >
+        <button type="submit" class="w-full bg-blue-500 text-white py-2 rounded hover:bg-blue-600">
+          登录
+        </button>
+      </form>
+      <div id="loginError" class="mt-4 text-red-500 text-sm hidden"></div>
+    </div>
+  </div>
+
+  <div id="adminPage" class="hidden">
+    <nav class="bg-white shadow-sm p-4 mb-6">
+      <div class="container mx-auto flex justify-between items-center">
+        <h1 class="text-xl font-bold">管理后台</h1>
+        <button id="adminLogoutBtn" class="text-red-500">登出</button>
+      </div>
+    </nav>
+
+    <div class="container mx-auto p-6 space-y-6">
+      <div class="bg-white p-6 rounded-lg shadow">
+        <h2 class="text-xl font-bold mb-4">生成卡密</h2>
+        <div class="flex gap-2">
+          <input 
+            type="number" 
+            id="keyCount" 
+            value="1" 
+            min="1" 
+            max="100"
+            class="px-3 py-2 border rounded w-24"
+          >
+          <button id="generateBtn" class="bg-green-500 text-white px-6 py-2 rounded hover:bg-green-600">
+            生成
+          </button>
+        </div>
+        <div id="generatedKeys" class="mt-4"></div>
+      </div>
+
+      <div class="bg-white p-6 rounded-lg shadow">
+        <h2 class="text-xl font-bold mb-4">卡密列表</h2>
+        <button id="refreshBtn" class="mb-4 bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">
+          刷新
+        </button>
+        <div class="overflow-x-auto">
+          <table class="w-full">
+            <thead>
+              <tr class="border-b">
+                <th class="text-left p-2">卡密</th>
+                <th class="text-left p-2">状态</th>
+                <th class="text-left p-2">在线设备</th>
+                <th class="text-left p-2">创建时间</th>
+                <th class="text-left p-2">操作</th>
+              </tr>
+            </thead>
+            <tbody id="keysTable"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bg-white p-6 rounded-lg shadow">
+        <h2 class="text-xl font-bold mb-4">在线会话</h2>
+        <button id="refreshSessionsBtn" class="mb-4 bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">
+          刷新
+        </button>
+        <div class="overflow-x-auto">
+          <table class="w-full">
+            <thead>
+              <tr class="border-b">
+                <th class="text-left p-2">卡密</th>
+                <th class="text-left p-2">IP</th>
+                <th class="text-left p-2">最后活跃</th>
+              </tr>
+            </thead>
+            <tbody id="sessionsTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let adminToken = localStorage.getItem('adminToken');
+
+    if (adminToken) {
+      document.getElementById('loginPage').classList.add('hidden');
+      document.getElementById('adminPage').classList.remove('hidden');
+      loadKeys();
+      loadSessions();
+    }
+
+    document.getElementById('adminLoginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const password = document.getElementById('adminPassword').value;
+      const errorDiv = document.getElementById('loginError');
+
+      try {
+        const res = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password })
+        });
+
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+
+        adminToken = data.token;
+        localStorage.setItem('adminToken', adminToken);
+        location.reload();
+      } catch (err) {
+        errorDiv.textContent = err.message;
+        errorDiv.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('adminLogoutBtn').addEventListener('click', () => {
+      localStorage.removeItem('adminToken');
+      location.reload();
+    });
+
+    document.getElementById('generateBtn').addEventListener('click', async () => {
+      const count = parseInt(document.getElementById('keyCount').value);
+      const resultDiv = document.getElementById('generatedKeys');
+
+      try {
+        const res = await fetch('/api/admin/keys/generate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${adminToken}`
+          },
+          body: JSON.stringify({ count })
+        });
+
+        const data = await res.json();
+        resultDiv.innerHTML = `<div class="bg-green-100 p-4 rounded">
+          <p class="font-bold mb-2">生成成功：</p>
+          ${data.keys.map(k => `<p class="font-mono">${k}</p>`).join('')}
+        </div>`;
+        loadKeys();
+      } catch (err) {
+        resultDiv.innerHTML = `<div class="bg-red-100 p-4 rounded text-red-700">${err.message}</div>`;
+      }
+    });
+
+    document.getElementById('refreshBtn').addEventListener('click', loadKeys);
+    document.getElementById('refreshSessionsBtn').addEventListener('click', loadSessions);
+
+    async function loadKeys() {
+      try {
+        const res = await fetch('/api/admin/keys', {
+          headers: { 'Authorization': `Bearer ${adminToken}` }
+        });
+        const data = await res.json();
+
+        document.getElementById('keysTable').innerHTML = data.keys.map(k => `
+          <tr class="border-b">
+            <td class="p-2 font-mono">${k.key}</td>
+            <td class="p-2">${k.status === 'active' ? '✅ 激活' : '❌ 禁用'}</td>
+            <td class="p-2">${k.online_devices}</td>
+            <td class="p-2">${new Date(k.created_at).toLocaleString()}</td>
+            <td class="p-2">
+              ${k.status === 'active' ? 
+                `<button onclick="disableKey('${k.key}')" class="text-orange-500 hover:text-orange-700">禁用</button>` : 
+                ''}
+              <button onclick="deleteKey('${k.key}')" class="text-red-500 hover:text-red-700 ml-2">删除</button>
+            </td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    async function loadSessions() {
+      try {
+        const res = await fetch('/api/admin/sessions', {
+          headers: { 'Authorization': `Bearer ${adminToken}` }
+        });
+        const data = await res.json();
+
+        document.getElementById('sessionsTable').innerHTML = data.sessions.map(s => `
+          <tr class="border-b">
+            <td class="p-2 font-mono">${s.card_key}</td>
+            <td class="p-2">${s.ip_address}</td>
+            <td class="p-2">${new Date(s.last_active).toLocaleString()}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    async function disableKey(key) {
+      if (!confirm('确定禁用此卡密？')) return;
+      try {
+        await fetch(`/api/admin/keys/${key}/disable`, {
+          method: 'PUT',
+          headers: { 'Authorization': `Bearer ${adminToken}` }
+        });
+        loadKeys();
+      } catch (err) {
+        alert('操作失败: ' + err.message);
+      }
+    }
+
+    async function deleteKey(key) {
+      if (!confirm('确定删除此卡密？')) return;
+      try {
+        await fetch(`/api/admin/keys/${key}`, {
+          method: 'DELETE',
+          headers: { 'Authorization': `Bearer ${adminToken}` }
+        });
+        loadKeys();
+      } catch (err) {
+        alert('操作失败: ' + err.message);
+      }
+    }
+  </script>
+</body>
+</html>
